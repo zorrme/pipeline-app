@@ -1,0 +1,35 @@
+[package]
+name = "pipeline-api"
+version = "0.1.0"
+edition = "2024"
+description = "Sales pipeline tracker API — Vercel Rust-runtime functions + local dev server"
+
+# Each file under api/ becomes a serverless function on the Vercel Rust runtime.
+[[bin]]
+name = "health"
+path = "api/health.rs"
+
+[[bin]]
+name = "db-ping"
+path = "api/db-ping.rs"
+
+# Local-only: standalone axum server so the Vite proxy has something to hit
+# during development, without needing the Vercel runtime shim.
+[[bin]]
+name = "dev-server"
+path = "src/server.rs"
+
+[workspace]
+members = ["crates/core", "crates/db"]
+
+[dependencies]
+pipeline-db = { path = "crates/db" }
+axum = "0.8"
+serde_json = "1.0"
+tokio = { version = "1", features = ["full"] }
+vercel_runtime = "2"
+
+[profile.release]
+codegen-units = 1
+lto = "fat"
+opt-level = 3

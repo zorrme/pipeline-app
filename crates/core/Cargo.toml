@@ -1,0 +1,7 @@
+[package]
+name = "pipeline-core"
+version = "0.1.0"
+edition = "2024"
+description = "Pure domain logic: stage state machine, money, validation constants"
+
+[dependencies]
