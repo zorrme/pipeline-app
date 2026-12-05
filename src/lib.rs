@@ -382,9 +382,15 @@ pub async fn init_state() -> AppState {
     let api_key = std::env::var("PIPELINE_API_KEY")
         .ok()
         .filter(|k| !k.is_empty());
-    boot(&url, api_key.as_deref())
-        .await
-        .expect("DATABASE_URL connect / migrate failed")
+    match boot(&url, api_key.as_deref()).await {
+        Ok(state) => state,
+        Err(e) => {
+            // Serverless panics surface as FUNCTION_INVOCATION_FAILED with no body —
+            // this line is the only place the real cause shows up (runtime logs).
+            eprintln!("DATABASE_URL boot failed for '{url}': {e}");
+            panic!("DATABASE_URL connect / migrate failed: see logs");
+        }
+    }
 }
 
 /// Explicit boot: the DB URL and optional API key are arguments, not process-wide
