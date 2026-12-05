@@ -5,14 +5,14 @@
 //! [`events::record`] inside the same transaction as the write: a deal can never
 //! exist without its event row, or vice versa.
 
-use pipeline_core::{Cents, Stage};
-use pipeline_core::validation::PAGE_SIZE_MAX;
-use sqlx::Row as _;
-use crate::models::{Deal, StageSummary};
-use crate::{Dialect, Db};
 use crate::events::{EventKind, record};
 use crate::id::new_id;
+use crate::models::{Deal, StageSummary};
 use crate::time::now_rfc3339;
+use crate::{Db, Dialect};
+use pipeline_core::validation::PAGE_SIZE_MAX;
+use pipeline_core::{Cents, Stage};
+use sqlx::Row as _;
 
 /// Partial-field patch for `update`; every field is optional and each one COALESCEs
 /// into the guarded UPDATE (spec §5 PATCH semantics).
@@ -42,11 +42,15 @@ pub enum DeleteOutcome {
 }
 
 /// Column order must match [`models::Deal`]`s FromRow impl exactly.
-const SELECT_DEAL: &str =
-    "SELECT id, company, contact, value_cents, stage, from_stage, created_at, updated_at FROM deals WHERE deleted_at IS NULL";
+const SELECT_DEAL: &str = "SELECT id, company, contact, value_cents, stage, from_stage, created_at, updated_at FROM deals WHERE deleted_at IS NULL";
 
 /// Inserts a deal seeded at `Lead` and records its CREATED event (spec §4).
-pub async fn insert(db: &Db, company: &str, contact: &str, value_cents: Cents) -> Result<Deal, sqlx::Error> {
+pub async fn insert(
+    db: &Db,
+    company: &str,
+    contact: &str,
+    value_cents: Cents,
+) -> Result<Deal, sqlx::Error> {
     let d = db.dialect();
     let p = |n: usize| d.ph(n);
     let id = new_id();
@@ -70,7 +74,15 @@ pub async fn insert(db: &Db, company: &str, contact: &str, value_cents: Cents) -
         // Reborrow: `.execute()` consumes the reference, `conn` must survive for `record()`.
         .execute(&mut *conn)
         .await?;
-        record(conn, db, &id, EventKind::Created, None, Some(Stage::Lead.display())).await?;
+        record(
+            conn,
+            db,
+            &id,
+            EventKind::Created,
+            None,
+            Some(Stage::Lead.display()),
+        )
+        .await?;
         Deal {
             id: id.clone(),
             company: company.to_owned(),
@@ -89,7 +101,10 @@ pub async fn insert(db: &Db, company: &str, contact: &str, value_cents: Cents) -
 /// Fetches one live deal by id (soft-deleted rows are invisible).
 pub async fn get(db: &Db, id: &str) -> Result<Option<Deal>, sqlx::Error> {
     let sql = format!("{SELECT_DEAL} AND id = {}", db.dialect().ph(1));
-    sqlx::query_as::<_, Deal>(&sql).bind(id).fetch_optional(db.pool()).await
+    sqlx::query_as::<_, Deal>(&sql)
+        .bind(id)
+        .fetch_optional(db.pool())
+        .await
 }
 
 /// Live deals, optionally filtered by stage, paged 1-based with a clamped page size
@@ -117,8 +132,7 @@ pub async fn list(
     let count_sql = format!("SELECT COUNT(*) FROM deals WHERE deleted_at IS NULL{extra}");
     let rows_sql = format!(
         "{SELECT_DEAL}{extra} ORDER BY created_at ASC LIMIT {} OFFSET {}",
-        limit_ph,
-        offset_ph
+        limit_ph, offset_ph
     );
 
     let total: i64 = if stage.is_some() {
@@ -152,7 +166,12 @@ pub async fn list(
 
 /// Guarded partial update: the caller's `if_match` token must equal `updated_at`, which
 /// doubles as the optimistic-lock version column (spec §5).
-pub async fn update(db: &Db, id: &str, patch: DealPatch, if_match: &str) -> Result<UpdateOutcome, sqlx::Error> {
+pub async fn update(
+    db: &Db,
+    id: &str,
+    patch: DealPatch,
+    if_match: &str,
+) -> Result<UpdateOutcome, sqlx::Error> {
     let d = db.dialect();
     let p = |n: usize| d.ph(n);
     let now = now_rfc3339();
@@ -178,14 +197,19 @@ pub async fn update(db: &Db, id: &str, patch: DealPatch, if_match: &str) -> Resu
         // Stale token or missing row — distinguish with an existence check on a fresh
         // connection (read-only, so the open transaction is undisturbed and `tx` can be
         // rolled back below without any live borrow of the connection).
-        let existing: i64 = sqlx::query_scalar::<_, i64>(
-            &format!("SELECT COUNT(*) FROM deals WHERE id = {} AND deleted_at IS NULL", p(1)),
-        )
+        let existing: i64 = sqlx::query_scalar::<_, i64>(&format!(
+            "SELECT COUNT(*) FROM deals WHERE id = {} AND deleted_at IS NULL",
+            p(1)
+        ))
         .bind(id)
         .fetch_one(db.pool())
         .await?;
         tx.rollback().await?;
-        return Ok(if existing == 0 { UpdateOutcome::NotFound } else { UpdateOutcome::Conflict });
+        return Ok(if existing == 0 {
+            UpdateOutcome::NotFound
+        } else {
+            UpdateOutcome::Conflict
+        });
     }
 
     let deal = {
@@ -205,7 +229,12 @@ pub async fn update(db: &Db, id: &str, patch: DealPatch, if_match: &str) -> Resu
 /// enforced upstream by `pipeline_core` (Phase 4); this function persists it and audits
 /// ADVANCED vs RETURNED from direction, remembering where deals came from when they hit
 /// a terminal stage so "Return" can bounce them back (spec §4).
-pub async fn move_stage(db: &Db, id: &str, to: Stage, if_match: &str) -> Result<UpdateOutcome, sqlx::Error> {
+pub async fn move_stage(
+    db: &Db,
+    id: &str,
+    to: Stage,
+    if_match: &str,
+) -> Result<UpdateOutcome, sqlx::Error> {
     let d = db.dialect();
     let p = |n: usize| d.ph(n);
     let now = now_rfc3339();
@@ -242,7 +271,11 @@ pub async fn move_stage(db: &Db, id: &str, to: Stage, if_match: &str) -> Result<
 
     // Direction of travel: forward along the flow if `to` is exactly `from.next()`.
     let advanced = matches!(from.next().ok(), Some(n) if n == to);
-    let remembered_from = if to.is_terminal() { Some(from.display()) } else { None };
+    let remembered_from = if to.is_terminal() {
+        Some(from.display())
+    } else {
+        None
+    };
 
     let result = {
         let conn = tx.as_mut();
@@ -260,22 +293,33 @@ pub async fn move_stage(db: &Db, id: &str, to: Stage, if_match: &str) -> Result<
     };
 
     if result.rows_affected() == 0 {
-        let existing: i64 = sqlx::query_scalar::<_, i64>(
-            &format!("SELECT COUNT(*) FROM deals WHERE id = {} AND deleted_at IS NULL", p(1)),
-        )
+        let existing: i64 = sqlx::query_scalar::<_, i64>(&format!(
+            "SELECT COUNT(*) FROM deals WHERE id = {} AND deleted_at IS NULL",
+            p(1)
+        ))
         .bind(id)
         .fetch_one(db.pool())
         .await?;
         tx.rollback().await?;
-        return Ok(if existing == 0 { UpdateOutcome::NotFound } else { UpdateOutcome::Conflict });
+        return Ok(if existing == 0 {
+            UpdateOutcome::NotFound
+        } else {
+            UpdateOutcome::Conflict
+        });
     }
 
     let deal = {
         let conn = tx.as_mut();
         // Reborrow: the audit write consumes its reference, `conn` must survive for the refetch.
         record(
-            &mut *conn, db, id,
-            if advanced { EventKind::Advanced } else { EventKind::Returned },
+            &mut *conn,
+            db,
+            id,
+            if advanced {
+                EventKind::Advanced
+            } else {
+                EventKind::Returned
+            },
             Some(from.display()),
             Some(to.display()),
         )
@@ -302,7 +346,8 @@ pub async fn soft_delete(db: &Db, id: &str) -> Result<DeleteOutcome, sqlx::Error
         let conn = tx.as_mut();
         sqlx::query(&format!(
             "UPDATE deals SET deleted_at = {} WHERE id = {} AND deleted_at IS NULL",
-            db.dialect().ph(1), db.dialect().ph(2)
+            db.dialect().ph(1),
+            db.dialect().ph(2)
         ))
         .bind(&now)
         .bind(id)
@@ -315,12 +360,11 @@ pub async fn soft_delete(db: &Db, id: &str) -> Result<DeleteOutcome, sqlx::Error
         // Nothing updated: either the id never existed (404) or a concurrent request
         // already soft-deleted it. Deleting twice is an idempotent no-op, so count
         // rows for this id to tell them apart.
-        let exists: i64 = sqlx::query_scalar::<_, i64>(
-            &format!("SELECT COUNT(*) FROM deals WHERE id = {}", p1),
-        )
-        .bind(id)
-        .fetch_one(db.pool())
-        .await?;
+        let exists: i64 =
+            sqlx::query_scalar::<_, i64>(&format!("SELECT COUNT(*) FROM deals WHERE id = {}", p1))
+                .bind(id)
+                .fetch_one(db.pool())
+                .await?;
         return Ok(if exists == 0 {
             DeleteOutcome::NotFound
         } else {
@@ -351,22 +395,33 @@ pub async fn pipeline_summary(db: &Db) -> Result<Vec<StageSummary>, sqlx::Error>
     // integers already. Casting back to BIGINT on PG only is a no-op if a future
     // server ever returns BIGINT directly, so both branches stay safe.
     let sql: &str = match db.dialect() {
-        Dialect::Postgres => "SELECT stage, COUNT(*), SUM(value_cents)::BIGINT FROM deals WHERE deleted_at IS NULL GROUP BY stage",
-        Dialect::Sqlite => "SELECT stage, COUNT(*), SUM(value_cents) FROM deals WHERE deleted_at IS NULL GROUP BY stage",
+        Dialect::Postgres => {
+            "SELECT stage, COUNT(*), SUM(value_cents)::BIGINT FROM deals WHERE deleted_at IS NULL GROUP BY stage"
+        }
+        Dialect::Sqlite => {
+            "SELECT stage, COUNT(*), SUM(value_cents) FROM deals WHERE deleted_at IS NULL GROUP BY stage"
+        }
     };
 
     let mut summary = Vec::with_capacity(pipeline_core::ALL.len());
     for stage in pipeline_core::ALL {
-        summary.push(StageSummary { stage, count: 0, total_cents: 0 });
+        summary.push(StageSummary {
+            stage,
+            count: 0,
+            total_cents: 0,
+        });
     }
 
     for row in sqlx::query(sql).fetch_all(db.pool()).await? {
         let name: &str = row.try_get(0)?;
         let count: i64 = row.try_get(1)?;
         let total: i64 = row.try_get(2)?; // SUM has no u64 codec on the `any` pool
-        if let Some(idx) = summary.iter().position(|s| s.stage == Stage::from_display(name).expect("stage column violates CHECK constraint")) {
+        if let Some(idx) = summary.iter().position(|s| {
+            s.stage == Stage::from_display(name).expect("stage column violates CHECK constraint")
+        }) {
             summary[idx].count = count;
-            summary[idx].total_cents = u64::try_from(total).expect("CHECK constraint keeps sums >= 0");
+            summary[idx].total_cents =
+                u64::try_from(total).expect("CHECK constraint keeps sums >= 0");
         }
     }
 

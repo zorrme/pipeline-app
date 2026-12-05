@@ -23,12 +23,7 @@ pub enum Stage {
 }
 
 /// Forward order used for "advance" transitions and board grouping.
-pub const FLOW: [Stage; 4] = [
-    Stage::Lead,
-    Stage::Qualified,
-    Stage::Proposal,
-    Stage::Won,
-];
+pub const FLOW: [Stage; 4] = [Stage::Lead, Stage::Qualified, Stage::Proposal, Stage::Won];
 
 /// All stages in board display order (Lost last).
 pub const ALL: [Stage; 5] = [
@@ -116,7 +111,9 @@ pub enum CoreError {
 impl fmt::Display for CoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            CoreError::NotAdvanceable => write!(f, "cannot advance: deal is already at Won or Lost"),
+            CoreError::NotAdvanceable => {
+                write!(f, "cannot advance: deal is already at Won or Lost")
+            }
             CoreError::NoReturnPath => write!(f, "no earlier stage to return to"),
         }
     }
@@ -224,8 +221,14 @@ mod tests {
 
     #[test]
     fn exit_terminal_uses_remembered_stage_else_falls_back_to_lead() {
-        assert_eq!(Stage::Won.exit_terminal(Some(Stage::Proposal)), Stage::Proposal);
-        assert_eq!(Stage::Lost.exit_terminal(Some(Stage::Qualified)), Stage::Qualified);
+        assert_eq!(
+            Stage::Won.exit_terminal(Some(Stage::Proposal)),
+            Stage::Proposal
+        );
+        assert_eq!(
+            Stage::Lost.exit_terminal(Some(Stage::Qualified)),
+            Stage::Qualified
+        );
         // Unknown origin → Lead fallback (covers the seeded Lost deal).
         assert_eq!(Stage::Won.exit_terminal(None), Stage::Lead);
         assert_eq!(Stage::Lost.exit_terminal(None), Stage::Lead);

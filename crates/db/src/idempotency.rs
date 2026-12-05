@@ -6,8 +6,8 @@
 //! The lazy sweep drops expired claims so a retry 24 h later starts fresh. Phase 4
 //! hardens the first-write race with a per-key advisory lock on Postgres.
 
-use crate::time::{now_rfc3339, rfc3339_offset_ms};
 use crate::Db;
+use crate::time::{now_rfc3339, rfc3339_offset_ms};
 
 /// Replay window for claimed keys (spec §5): 24 hours.
 const TTL_MS: i64 = 86_400_000;

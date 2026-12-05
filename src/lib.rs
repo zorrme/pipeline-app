@@ -20,13 +20,13 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
-use http::header::CONTENT_TYPE;
-use http::HeaderValue;
 use axum::{Json, Router};
-use pipeline_core::validation::{COMPANY_MAX_LEN, CONTACT_MAX_LEN, PAGE_SIZE_MAX};
+use http::HeaderValue;
+use http::header::CONTENT_TYPE;
 use pipeline_core::ALL;
+use pipeline_core::validation::{COMPANY_MAX_LEN, CONTACT_MAX_LEN, PAGE_SIZE_MAX};
 use pipeline_core::{Stage, VALUE_CENTS_MAX};
-use pipeline_db::{deals, idempotency, Db};
+use pipeline_db::{Db, deals, idempotency};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -63,12 +63,17 @@ pub struct FieldDetail {
 pub enum ApiError {
     BadRequest(String),
     Unauthorized(String),
-    NotFound { id: String },
+    NotFound {
+        id: String,
+    },
     /// PATCH/move stale `If-Match` token — client must refetch and retry (§5).
     VersionConflict,
     /// Stage-machine rule fired (NOT_ADVANCEABLE / NO_RETURN_PATH); code string
     /// comes straight from [`pipeline_core::CoreError::code`].
-    Domain { code: String, message: String },
+    Domain {
+        code: String,
+        message: String,
+    },
     Validation(Vec<FieldDetail>),
     RateLimited,
     /// Never carries an internal detail; see §5 "500 never leaks internals".
@@ -272,9 +277,7 @@ pub struct StageSummaryOut {
 /// axum's default rejection text.
 pub struct JsonBody<T>(pub T, pub Vec<u8>);
 
-impl<T: serde::de::DeserializeOwned, S: Send + Sync>
-    axum::extract::FromRequest<S> for JsonBody<T>
-{
+impl<T: serde::de::DeserializeOwned, S: Send + Sync> axum::extract::FromRequest<S> for JsonBody<T> {
     type Rejection = ApiError;
 
     async fn from_request(
@@ -323,7 +326,10 @@ fn parse_list_query(raw: &RawListQuery) -> Result<ListQuery, ApiError> {
             let stage = Stage::from_display(value).ok_or_else(|| {
                 ApiError::BadRequest(format!(
                     "unknown stage `{value}`; expected one of {}",
-                    ALL.iter().map(|s| s.display()).collect::<Vec<_>>().join(", ")
+                    ALL.iter()
+                        .map(|s| s.display())
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ))
             })?;
             Some(stage)
@@ -331,15 +337,15 @@ fn parse_list_query(raw: &RawListQuery) -> Result<ListQuery, ApiError> {
     };
     let page = match raw.page.as_deref() {
         None => 1,
-        Some(v) => v.trim().parse::<u32>().map_err(|_| ApiError::BadRequest(
-            "invalid `page` parameter; expected a positive integer".into(),
-        ))?,
+        Some(v) => v.trim().parse::<u32>().map_err(|_| {
+            ApiError::BadRequest("invalid `page` parameter; expected a positive integer".into())
+        })?,
     };
     let page_size = match raw.page_size.as_deref() {
         None => DEFAULT_PAGE_SIZE,
-        Some(v) => v.trim().parse::<u32>().map_err(|_| ApiError::BadRequest(
-            "invalid `pageSize` parameter; expected a positive integer".into(),
-        ))?,
+        Some(v) => v.trim().parse::<u32>().map_err(|_| {
+            ApiError::BadRequest("invalid `pageSize` parameter; expected a positive integer".into())
+        })?,
     };
     Ok(ListQuery {
         stage,
@@ -373,7 +379,9 @@ impl AppState {
 /// `PIPELINE_API_KEY` when set.
 pub async fn init_state() -> AppState {
     let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite:./dev.db".into());
-    let api_key = std::env::var("PIPELINE_API_KEY").ok().filter(|k| !k.is_empty());
+    let api_key = std::env::var("PIPELINE_API_KEY")
+        .ok()
+        .filter(|k| !k.is_empty());
     boot(&url, api_key.as_deref())
         .await
         .expect("DATABASE_URL connect / migrate failed")
@@ -471,7 +479,10 @@ async fn guarded_writes(
         // `locked()` implies the key is present, so unwrap is safe and never panics
         // in practice; we still use `map_or` to keep borrow-checker happy.
         let expected = state.api_key.as_deref().expect("locked mode implies a key");
-        let supplied = req.headers().get(API_KEY_HEADER).and_then(|v| v.to_str().ok());
+        let supplied = req
+            .headers()
+            .get(API_KEY_HEADER)
+            .and_then(|v| v.to_str().ok());
         let ok = supplied.is_some_and(|s| const_eq_str(s, expected));
         if !ok {
             return ApiError::Unauthorized(
@@ -510,7 +521,11 @@ fn const_eq_str(a: &str, b: &str) -> bool {
 fn sha256_hex(input: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(input.as_bytes());
-    hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 // ==================== Handlers (§5 endpoints) ====================
@@ -534,8 +549,7 @@ async fn list_deals(
     let page_count = if rows.is_empty() {
         0
     } else {
-        ((total + query.page_size.saturating_sub(1) as i64) / query.page_size as i64)
-            .max(1) as u32
+        ((total + query.page_size.saturating_sub(1) as i64) / query.page_size as i64).max(1) as u32
     };
     Ok(Json(ListResponse {
         data: rows.iter().map(DealOut::from).collect(),
@@ -561,22 +575,36 @@ async fn create_deal(
     let idem_key = header_trimmed(&headers, IDEMPOTENCY_HEADER);
     if let Some(key) = idem_key {
         let hash = request_hash("POST", "/api/v1/deals", &body.1);
-        match idempotency::claim(&state.db, key, &hash).await.map_err(|_| ApiError::Internal)? {
-            idempotency::Claim::Replay(stored) => return Ok(raw_json(StatusCode::CREATED, &stored)),
+        match idempotency::claim(&state.db, key, &hash)
+            .await
+            .map_err(|_| ApiError::Internal)?
+        {
+            idempotency::Claim::Replay(stored) => {
+                return Ok(raw_json(StatusCode::CREATED, &stored));
+            }
             idempotency::Claim::Fresh => {}
         }
     }
 
-    let deal = deals::insert(&state.db, &body.0.company, &body.0.contact, body.0.value_cents)
-        .await
-        .map_err(|_| ApiError::Internal)?;
+    let deal = deals::insert(
+        &state.db,
+        &body.0.company,
+        &body.0.contact,
+        body.0.value_cents,
+    )
+    .await
+    .map_err(|_| ApiError::Internal)?;
     let out = DealOut::from(&deal);
     if let Some(key) = idem_key {
         // `complete` stores the response body for this key only — no hash needed here
         // (the claim above already bound key + request identity).
-        idempotency::complete(&state.db, key, &serde_json::to_string(&out).expect("serialize DealOut"))
-            .await
-            .map_err(|_| ApiError::Internal)?;
+        idempotency::complete(
+            &state.db,
+            key,
+            &serde_json::to_string(&out).expect("serialize DealOut"),
+        )
+        .await
+        .map_err(|_| ApiError::Internal)?;
     }
     // §5: a fresh create answers 201 with the canonical body (the idempotent replay
     // path above already returns CREATED, so both routes agree).
@@ -586,14 +614,26 @@ async fn create_deal(
 fn validate_create(input: &DealIn) -> Option<ApiError> {
     let mut details = Vec::new();
     if input.company.trim().is_empty() {
-        details.push(FieldDetail { field: "company".to_owned(), reason: "required (non-blank)".into() });
+        details.push(FieldDetail {
+            field: "company".to_owned(),
+            reason: "required (non-blank)".into(),
+        });
     } else if input.company.chars().count() > COMPANY_MAX_LEN {
-        details.push(FieldDetail { field: "company".to_owned(), reason: format!("must be at most {COMPANY_MAX_LEN} characters") });
+        details.push(FieldDetail {
+            field: "company".to_owned(),
+            reason: format!("must be at most {COMPANY_MAX_LEN} characters"),
+        });
     }
     if input.contact.trim().is_empty() {
-        details.push(FieldDetail { field: "contact".to_owned(), reason: "required (non-blank)".into() });
+        details.push(FieldDetail {
+            field: "contact".to_owned(),
+            reason: "required (non-blank)".into(),
+        });
     } else if input.contact.chars().count() > CONTACT_MAX_LEN {
-        details.push(FieldDetail { field: "contact".to_owned(), reason: format!("must be at most {CONTACT_MAX_LEN} characters") });
+        details.push(FieldDetail {
+            field: "contact".to_owned(),
+            reason: format!("must be at most {CONTACT_MAX_LEN} characters"),
+        });
     }
     details.extend(check_value("valueCents", input.value_cents));
     (!details.is_empty()).then_some(ApiError::Validation(details))
@@ -605,8 +645,9 @@ async fn patch_deal(
     headers: HeaderMap,
     body: JsonBody<DealPatchIn>,
 ) -> Result<Json<DealOut>, ApiError> {
-    let if_match = header_trimmed(&headers, IF_MATCH_HEADER)
-        .ok_or(ApiError::BadRequest("If-Match header is required".to_owned()))?;
+    let if_match = header_trimmed(&headers, IF_MATCH_HEADER).ok_or(ApiError::BadRequest(
+        "If-Match header is required".to_owned(),
+    ))?;
 
     let patch_in = &body.0;
     if patch_in.is_empty() {
@@ -625,7 +666,10 @@ async fn patch_deal(
         value_cents: patch_in.value_cents,
     };
 
-    match deals::update(&state.db, &id, patch, if_match).await.map_err(|_| ApiError::Internal)? {
+    match deals::update(&state.db, &id, patch, if_match)
+        .await
+        .map_err(|_| ApiError::Internal)?
+    {
         pipeline_db::deals::UpdateOutcome::Updated(deal) => Ok(Json(DealOut::from(&deal))),
         pipeline_db::deals::UpdateOutcome::Conflict => Err(ApiError::VersionConflict),
         pipeline_db::deals::UpdateOutcome::NotFound => Err(ApiError::NotFound { id }),
@@ -637,17 +681,23 @@ async fn delete_deal(
     State(state): State<AppState>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Result<Response, ApiError> {
-    match deals::soft_delete(&state.db, &id).await.map_err(|_| ApiError::Internal)? {
-        pipeline_db::deals::DeleteOutcome::Deleted | pipeline_db::deals::DeleteOutcome::AlreadyDeleted => {
-            Ok(no_content())
-        }
+    match deals::soft_delete(&state.db, &id)
+        .await
+        .map_err(|_| ApiError::Internal)?
+    {
+        pipeline_db::deals::DeleteOutcome::Deleted
+        | pipeline_db::deals::DeleteOutcome::AlreadyDeleted => Ok(no_content()),
         pipeline_db::deals::DeleteOutcome::NotFound => Err(ApiError::NotFound { id }),
     }
 }
 
 async fn get_pipeline(State(state): State<AppState>) -> Result<Json<PipelineResponse>, ApiError> {
-    let all = deals::list_all(&state.db).await.map_err(|_| ApiError::Internal)?;
-    let summary = deals::pipeline_summary(&state.db).await.map_err(|_| ApiError::Internal)?;
+    let all = deals::list_all(&state.db)
+        .await
+        .map_err(|_| ApiError::Internal)?;
+    let summary = deals::pipeline_summary(&state.db)
+        .await
+        .map_err(|_| ApiError::Internal)?;
     Ok(Json(PipelineResponse {
         data: all.iter().map(DealOut::from).collect(),
         summary: summary
@@ -719,9 +769,14 @@ async fn apply_move(
     target: Stage,
     if_match: &str,
 ) -> Result<Json<DealOut>, ApiError> {
-    match deals::move_stage(&state.db, id, target, if_match).await.map_err(|_| ApiError::Internal)? {
+    match deals::move_stage(&state.db, id, target, if_match)
+        .await
+        .map_err(|_| ApiError::Internal)?
+    {
         pipeline_db::deals::UpdateOutcome::Updated(deal) => Ok(Json(DealOut::from(&deal))),
-        pipeline_db::deals::UpdateOutcome::NotFound => Err(ApiError::NotFound { id: id.to_owned() }),
+        pipeline_db::deals::UpdateOutcome::NotFound => {
+            Err(ApiError::NotFound { id: id.to_owned() })
+        }
         pipeline_db::deals::UpdateOutcome::Conflict => {
             let fresh = load_live(state, id).await?;
             if fresh.stage == target {
@@ -799,14 +854,20 @@ mod tests {
     fn next_db_url(name: &str) -> String {
         static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        format!("sqlite:/tmp/pipeline-unit-{name}-{seq}-{}.db", std::process::id())
+        format!(
+            "sqlite:/tmp/pipeline-unit-{name}-{seq}-{}.db",
+            std::process::id()
+        )
     }
 
     #[test]
     fn rate_window_caps_writes_per_minute_and_resets_on_rollover() {
         let mut window = RateWindow::default();
         for n in 0..WRITE_RATE_LIMIT_PER_MINUTE {
-            assert!(window.allow_at("local", 1), "write #{n} should fit under the cap");
+            assert!(
+                window.allow_at("local", 1),
+                "write #{n} should fit under the cap"
+            );
         }
         // The very next write inside the same minute is rejected.
         assert!(!window.allow_at("local", 1));
@@ -870,7 +931,10 @@ mod tests {
     fn const_eq_str_detects_mismatch_without_leaking_content() {
         assert!(const_eq_str("secret-key", "secret-key"));
         assert!(!const_eq_str("secret-key", "secret-keeY"), "case matters");
-        assert!(!const_eq_str("secret-key", "secret-ke"), "length mismatch rejected");
+        assert!(
+            !const_eq_str("secret-key", "secret-ke"),
+            "length mismatch rejected"
+        );
     }
 
     #[test]
@@ -887,7 +951,9 @@ mod tests {
     /// writer moving to a *different* stage must still be a VERSION_CONFLICT.
     #[tokio::test]
     async fn apply_move_recovers_when_already_at_target_stage() {
-        let state = boot(&next_db_url("advance-conflict"), None).await.expect("boot failed");
+        let state = boot(&next_db_url("advance-conflict"), None)
+            .await
+            .expect("boot failed");
         let deal = pipeline_db::deals::insert(&state.db, "Acme Corp", "Sam Lee", 500_000)
             .await
             .expect("insert failed");
@@ -897,7 +963,10 @@ mod tests {
         let outcome = pipeline_db::deals::move_stage(&state.db, &deal.id, target, &deal.updated_at)
             .await
             .expect("first move failed");
-        assert!(matches!(outcome, pipeline_db::deals::UpdateOutcome::Updated(_)));
+        assert!(matches!(
+            outcome,
+            pipeline_db::deals::UpdateOutcome::Updated(_)
+        ));
 
         // Replay of the same move with a stale token: the refetch sees we're already at
         // the target, so this is the retry-safe 200 path — not VERSION_CONFLICT.
@@ -913,4 +982,3 @@ mod tests {
         assert_eq!(err.code(), "VERSION_CONFLICT");
     }
 }
-

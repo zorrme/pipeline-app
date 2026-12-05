@@ -1,6 +1,6 @@
 //! `api/health.rs` — serverless function: liveness probe + build fingerprint.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use vercel_runtime::{Error, Request, run, service_fn};
 
 #[tokio::main]

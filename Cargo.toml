@@ -6,6 +6,10 @@ description = "Sales pipeline tracker API — Vercel Rust-runtime functions + lo
 
 # Each file under api/ becomes a serverless function on the Vercel Rust runtime.
 [[bin]]
+name = "api"
+path = "api/api.rs" # production catch-all: mounts the full /api/v1 router (§9 Phase 6)
+
+[[bin]]
 name = "health"
 path = "api/health.rs"
 
@@ -31,7 +35,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10"
 tokio = { version = "1", features = ["full"] }
-vercel_runtime = "2"
+tower = "0.5"
+vercel_runtime = { version = "2", features = ["axum"] }
 
 [profile.release]
 codegen-units = 1

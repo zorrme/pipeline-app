@@ -5,7 +5,7 @@
 //! round-trip latency to Postgres/SQLite. Returns a diagnostic JSON envelope;
 //! it never uses production error semantics.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use vercel_runtime::{Error, Request, run, service_fn};
 
 #[tokio::main]

@@ -43,7 +43,11 @@ fn start_of_year(year: i64) -> i64 {
 /// Length of `month` in `year` — February must know whether it is a leap year,
 /// otherwise every March-onward date in a leap year is off by one day.
 fn month_len(year: i64, month: u32) -> u32 {
-    if month == 2 && is_leap(year) { 29 } else { MONTH_DAYS[(month - 1) as usize] }
+    if month == 2 && is_leap(year) {
+        29
+    } else {
+        MONTH_DAYS[(month - 1) as usize]
+    }
 }
 
 /// Days from 1970-01-01 (epoch) to a civil date. Negative for pre-epoch dates.
@@ -61,7 +65,11 @@ pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let mut hi: i64 = 1_i64 << 40;
     while lo < hi {
         let mid = (lo + hi) / 2;
-        if start_of_year(mid) <= absolute { lo = mid + 1 } else { hi = mid }
+        if start_of_year(mid) <= absolute {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
     }
     let year = lo - 1;
     let doy = (absolute - start_of_year(year)) as u32; // 0-based day-of-year, [0, 366)

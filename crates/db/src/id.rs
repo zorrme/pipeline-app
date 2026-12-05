@@ -33,7 +33,11 @@ fn encode(value: u128) -> String {
     let mut out = Vec::with_capacity(26);
     for i in 0..26 {
         let shift = VALUE_BITS - 3 - CHAR_BITS * i as u32;
-        let mask = if i == 0 { 7_u128 } else { (1_u128 << CHAR_BITS) - 1 };
+        let mask = if i == 0 {
+            7_u128
+        } else {
+            (1_u128 << CHAR_BITS) - 1
+        };
         out.push(ALPHABET.as_bytes()[((value >> shift) & mask) as usize] as char);
     }
     out.into_iter().collect()
@@ -42,7 +46,9 @@ fn encode(value: u128) -> String {
 /// Decode back to (timestamp_ms, raw value). Used by tests and future audit tooling.
 #[must_use]
 pub fn decode(id: &str) -> Option<(u64, u128)> {
-    if id.len() != 26 { return None; }
+    if id.len() != 26 {
+        return None;
+    }
     let mut value: u128 = 0;
     for c in id.chars() {
         let idx = ALPHABET.find(c)?;

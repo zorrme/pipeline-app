@@ -1,0 +1,8 @@
+# Keep deploy artifacts lean (spec §7). The Rust runtime builds from source on Vercel;
+# node_modules and the local SQLite file are never needed there.
+target/
+frontend/node_modules/
+*.db
+*.db-journal
+.env*
+.vercel/

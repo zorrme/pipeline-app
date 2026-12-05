@@ -1,0 +1,140 @@
+name: CI
+
+# Spec §8/§9 Phase 6: nothing deploys until this is green.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo fmt --check
+        run: cargo fmt --all --check
+      - name: cargo clippy (deny warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      # Tests boot per-test SQLite files via `boot()` — no DATABASE_URL needed.
+      - name: cargo test
+        run: cargo test --workspace
+
+  migrate-dryrun:
+    # SC-5: the single migration set must apply cleanly on BOTH engines.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [sqlite, postgres]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Apply migrations (SQLite)
+        if: matrix.engine == 'sqlite'
+        run: |
+          sqlite3 /tmp/dry.sqlite < crates/db/migrations/0001_init.sql
+          sqlite3 /tmp/dry.sqlite ".tables" > /tmp/tables.txt
+          echo "Tables:"; cat /tmp/tables.txt
+          for t in deals deal_events api_idempotency_keys; do
+            grep -qw "$t" /tmp/tables.txt || { echo "MISSING table $t"; exit 1; }
+          done
+
+      - name: Apply migrations (Postgres)
+        if: matrix.engine == 'postgres'
+        run: |
+          docker run --rm -d \
+            --network host --name pg-dryrun \
+            -e POSTGRES_PASSWORD=ci \
+            postgres:16-alpine >/tmp/pg.log
+          for i in $(seq 1 30); do docker exec pg-dryrun pg_isready -U postgres >/dev/null && break; sleep 1; done
+          docker exec pg-dryrun psql -U postgres -c "CREATE DATABASE dryrun;"
+          docker exec -i pg-dryrun psql -U postgres -d dryrun < crates/db/migrations/0001_init.sql
+          docker exec pg-dryrun psql -U postgres -d dryrun -tAc "\dt" > /tmp/tables.txt
+          echo "Tables:"; cat /tmp/tables.txt
+          for t in deals deal_events api_idempotency_keys; do
+            grep -qw "$t" /tmp/tables.txt || { echo "MISSING table $t"; exit 1; }
+          done
+          docker stop pg-dryrun
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: corepack enable
+      - uses: pnpm/action-setup@v4
+        with:
+          version: latest
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, registry-url: 'https://registry.npmjs.org' }
+      - working-directory: frontend
+        run: pnpm install --frozen-lockfile
+      - name: tsc + vite build
+        run: pnpm build
+        working-directory: frontend
+      - name: vitest unit suite
+        run: pnpm test
+        working-directory: frontend
+      # SC-8 (bundle half): fresh dist, no secrets shipped.
+      - name: check-dist bundle grep
+        run: pnpm run check-bundle
+        working-directory: frontend
+
+  e2e-local:
+    # Spec §9 Phase 6: create → advance → totals change → reload persists, against the
+    # same dev-server/router the contract suite pins. Audit-row assertion runs below
+    # (deal_events has no HTTP surface by design — §5 route table).
+    needs: [rust-checks, frontend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: corepack enable
+      - uses: pnpm/action-setup@v4
+        with: { version: latest }
+
+      - name: Start API (fresh temp SQLite) and wait for healthz
+        run: |
+          cargo run --bin dev-server >/tmp/api.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf http://localhost:3000/api/v1/healthz && echo "API up" && break
+          sleep 1; done
+      - name: Start frontend (Vite dev, /api proxy) and wait
+        run: |
+          cd frontend
+          pnpm install --frozen-lockfile
+          nohup pnpm exec vite dev --port 5173 >/tmp/vite.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://localhost:5173/ && echo "VITE up" && break; sleep 1; done
+
+      - name: Install Chromium + Playwright deps
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Playwright e2e (chromium, phone viewport)
+        working-directory: frontend
+        env:
+          E2E_BASE_URL: http://localhost:5173
+        run: pnpm exec playwright test
+
+      # "audit row exists" — deal_events must show CREATED, then ADVANCED Lead→Qualified.
+      - name: Audit-row assertion (deal_events)
+        shell: bash
+        run: |
+          rows=$(sqlite3 dev.db "SELECT e.event, e.from_stage, e.to_stage FROM deal_events e JOIN deals d ON d.id = e.deal_id WHERE d.stage = 'Qualified'")
+          echo "$rows"
+          created=$(echo "$rows" | grep -c '^CREATED')
+          advanced=$(echo "$rows" | grep -c '^ADVANCED|Lead,Qualified')
+          if [ "$created" -lt 1 ] || [ "$advanced" -lt 1 ]; then
+            echo "AUDIT ROWS MISSING"; exit 1
+          fi

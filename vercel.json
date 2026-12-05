@@ -1,0 +1,24 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "//comment_buildCommand": "Builds the Rust catch-all function AND the SPA in one command; see README 'Deploy runbook' for the prebuilt fallback if cloud build ever fights this.",
+  "buildCommand": "cargo build --release && cd frontend && pnpm install --frozen-lockfile && pnpm build",
+  "//comment_output": "Vite output becomes the static root. Static files in dist/ are matched before rewrites, so /index.html and /assets/* ship as-is.",
+  "output": "frontend/dist",
+  "//comment_rewrites": "Order matters — first match wins. Ops probes keep their own functions; everything else (API + SPA fallback) hits the catch-all.",
+  "rewrites": [
+    { "source": "/api/health", "destination": "/api/health" },
+    { "source": "/api/db-ping", "destination": "/api/db-ping" },
+    { "source": "/(.*)", "destination": "/api/api" }
+  ],
+  "//comment_headers": "SPA shell must revalidate (index.html is the only mutable file); hashed assets are immutable.",
+  "headers": [
+    {
+      "source": "/",
+      "headers": [{ "key": "Cache-Control", "value": "no-cache, max-age=0, must-revalidate" }]
+    },
+    {
+      "source": "/assets/(.*)",
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+    }
+  ]
+}

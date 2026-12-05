@@ -25,7 +25,11 @@ pub enum Dialect {
 impl Dialect {
     #[must_use]
     pub fn from_url(url: &str) -> Self {
-        if url.starts_with("sqlite:") { Self::Sqlite } else { Self::Postgres }
+        if url.starts_with("sqlite:") {
+            Self::Sqlite
+        } else {
+            Self::Postgres
+        }
     }
 
     /// SQL placeholder for parameter `n` (1-based): `$n` on Postgres, `?` on SQLite.
@@ -77,9 +81,16 @@ impl Db {
         } else {
             url.to_owned()
         };
-        let pool = sqlx::any::AnyPoolOptions::new().max_connections(4).connect(&url).await?;
+        let pool = sqlx::any::AnyPoolOptions::new()
+            .max_connections(4)
+            .connect(&url)
+            .await?;
 
-        Ok(Self { pool, dialect, api_key_hash: None })
+        Ok(Self {
+            pool,
+            dialect,
+            api_key_hash: None,
+        })
     }
 
     #[must_use]

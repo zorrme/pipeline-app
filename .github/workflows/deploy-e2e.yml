@@ -1,0 +1,48 @@
+name: Preview E2E
+
+# Runs the same Playwright flow as ci.yml's e2e-local, but against a REAL deployment —
+# spec §9 Phase 6 "Playwright e2e against the real preview". Trigger manually once you
+# have a preview/production URL.
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: 'Deployment URL (no trailing slash), e.g. https://your-project.vercel.app'
+        required: true
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: corepack enable
+      - uses: pnpm/action-setup@v4
+        with: { version: latest }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - working-directory: frontend
+        run: pnpm install --frozen-lockfile
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - name: Playwright against the deployment
+        working-directory: frontend
+        env:
+          E2E_BASE_URL: ${{ inputs.base_url }}
+        run: pnpm exec playwright test
+
+  # SC-8 (latency half): GET /pipeline p95 <300ms. Sequential probe; tighten later.
+  load-smoke:
+    needs: e2e
+    runs-on: ubuntu-latest
+    steps:
+      - name: 60 sequential GETs, report p95
+        run: |
+          url="${{ inputs.base_url }}/api/v1/pipeline"
+          times=()
+          for i in $(seq 1 60); do
+            start=$(date +%s%N)
+            curl -sf "$url" > /dev/null || { echo "request $i failed"; exit 1; }
+            end=$(date +%s%N)
+            times+=( $(( (end-start)/1000000 )) )
+          done
+          printf '%s\n' "${times[@]}" | sort -n | awk 'NR==int(NR*0.95)+1 { print "p95_ms=" $1 }'

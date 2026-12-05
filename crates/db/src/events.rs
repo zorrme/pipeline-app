@@ -5,9 +5,9 @@
 //! mutation can happen un-audited). `api_key_hash` stays NULL while writes are
 //! ungated; Phase 4 fills it from the SHA-256 of `PIPELINE_API_KEY`.
 
+use crate::Db;
 use crate::id::new_id;
 use crate::time::now_rfc3339;
-use crate::Db;
 
 /// Event kinds — must match the CHECK constraint in migration 0001 exactly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

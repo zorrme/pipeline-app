@@ -5,9 +5,9 @@
 //! so the `SELECT` column order used in [`crate::deals`] must match each impl below.
 
 use pipeline_core::{Cents, Stage};
-use sqlx::any::AnyRow;
 use sqlx::Error as SqlxError;
 use sqlx::Row as _;
+use sqlx::any::AnyRow;
 
 /// A live (non-deleted) deal. `from_stage` is the last stage remembered when a deal
 /// entered Won/Lost, so "Return" can bounce it back to where it was (spec §4).

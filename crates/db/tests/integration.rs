@@ -12,9 +12,9 @@
 //! dual-dialect validity is proven by construction rather than by CI plumbing.
 
 use pipeline_core::Stage;
-use pipeline_db::{deals, idempotency, Db, Dialect};
-use sqlx::any::install_default_drivers;
+use pipeline_db::{Db, Dialect, deals, idempotency};
 use sqlx::Row as _;
+use sqlx::any::install_default_drivers;
 
 /// Audit rows for one deal, oldest first — a test-local row type because tuples have no
 /// `FromRow` impl for the `any` pool.
@@ -28,9 +28,18 @@ struct EventRow {
 impl<'r> sqlx::FromRow<'r, sqlx::any::AnyRow> for EventRow {
     fn from_row(row: &'r sqlx::any::AnyRow) -> Result<Self, sqlx::Error> {
         Ok(Self {
-            event: { let v: String = row.try_get(0)?; v },
-            from_stage: { let v: Option<String> = row.try_get(1)?; v },
-            to_stage: { let v: Option<String> = row.try_get(2)?; v },
+            event: {
+                let v: String = row.try_get(0)?;
+                v
+            },
+            from_stage: {
+                let v: Option<String> = row.try_get(1)?;
+                v
+            },
+            to_stage: {
+                let v: Option<String> = row.try_get(2)?;
+                v
+            },
         })
     }
 }
@@ -39,7 +48,9 @@ impl<'r> sqlx::FromRow<'r, sqlx::any::AnyRow> for EventRow {
 async fn setup(url: &str) -> Db {
     install_default_drivers();
     let db = Db::connect(url).await.expect("failed to connect");
-    pipeline_db::migrate(db.pool()).await.expect("migration failed");
+    pipeline_db::migrate(db.pool())
+        .await
+        .expect("migration failed");
     db
 }
 
@@ -49,7 +60,11 @@ fn sqlite_url(tag: &str) -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    format!("sqlite:/tmp/pipeline_it_{tag}_{pid}_{n}.db?mode=rwc", tag = tag, pid = std::process::id())
+    format!(
+        "sqlite:/tmp/pipeline_it_{tag}_{pid}_{n}.db?mode=rwc",
+        tag = tag,
+        pid = std::process::id()
+    )
 }
 
 /// The whole suite, parameterized by engine URL.
@@ -90,21 +105,24 @@ async fn suite(url: &str) {
 /// Spec §1 acceptance data: five example deals with the exact stage totals.
 async fn seed_and_summary(db: &Db) {
     const SEEDS: [(&str, &str, u64, Stage); 5] = [
-        ("Acme Corp", "Dana Reyes", 2_400_000, Stage::Lead),      // $24,000
+        ("Acme Corp", "Dana Reyes", 2_400_000, Stage::Lead), // $24,000
         ("Northwind", "Priya Shah", 6_850_000, Stage::Qualified), // $68,500
-        ("Globex", "Marcus Lee", 1_275_000, Stage::Proposal),     // $12,750
-        ("Initech", "Sofia Marin", 9_600_000, Stage::Won),        // $96,000
-        ("Stark Ltd", "Eli Novak", 3_120_000, Stage::Lost),       // $31,200
+        ("Globex", "Marcus Lee", 1_275_000, Stage::Proposal), // $12,750
+        ("Initech", "Sofia Marin", 9_600_000, Stage::Won),   // $96,000
+        ("Stark Ltd", "Eli Novak", 3_120_000, Stage::Lost),  // $31,200
     ];
 
     let mut ids = Vec::new();
     for &(company, contact, cents, target) in &SEEDS {
-        let deal = deals::insert(db, company, contact, cents).await.expect("seed insert");
+        let deal = deals::insert(db, company, contact, cents)
+            .await
+            .expect("seed insert");
         if target != Stage::Lead {
             // New deals land at Lead (spec §5); drive each to its demo stage so the
             // board shows all five columns populated.
             match deals::move_stage(db, &deal.id, target, &deal.updated_at)
-                .await.expect("seed advance")
+                .await
+                .expect("seed advance")
             {
                 deals::UpdateOutcome::Updated(_) => {}
                 other => panic!("could not seed {company}: {other:?}"),
@@ -115,7 +133,9 @@ async fn seed_and_summary(db: &Db) {
 
     // Round-trip each seeded deal.
     for (i, (company, _, _, _)) in SEEDS.iter().enumerate() {
-        let deal = deals::get(db, &ids[i]).await.expect("roundtrip get")
+        let deal = deals::get(db, &ids[i])
+            .await
+            .expect("roundtrip get")
             .expect("seeded deal missing");
         assert_eq!(deal.company, *company);
     }
@@ -139,7 +159,9 @@ async fn seed_and_summary(db: &Db) {
     assert_eq!(all.len(), 5);
     assert_eq!(total, 5);
 
-    let (won, won_total) = deals::list(db, Some(&Stage::Won), 1, 20).await.expect("Won filter");
+    let (won, won_total) = deals::list(db, Some(&Stage::Won), 1, 20)
+        .await
+        .expect("Won filter");
     assert_eq!(won.len(), 1);
     assert_eq!(won[0].company, "Initech");
     assert_eq!(won_total, 1);
@@ -151,7 +173,9 @@ async fn seed_and_summary(db: &Db) {
 
 /// PATCH under `If-Match`: happy path, stale-token conflict, unknown-id 404.
 async fn optimistic_update(db: &Db) {
-    let deal = deals::insert(db, "Hooli", "Gavin Park", 5_000_000).await.expect("insert");
+    let deal = deals::insert(db, "Hooli", "Gavin Park", 5_000_000)
+        .await
+        .expect("insert");
 
     // `updated_at` is an RFC3339 millisecond token; a ≥2 ms gap guarantees the
     // post-update token differs from the pre-update one, so the stale-token check
@@ -163,7 +187,9 @@ async fn optimistic_update(db: &Db) {
         value_cents: Some(7_500_000),
         ..Default::default()
     };
-    let updated = deals::update(db, &deal.id, patch, &deal.updated_at).await.expect("update");
+    let updated = deals::update(db, &deal.id, patch, &deal.updated_at)
+        .await
+        .expect("update");
     match updated {
         deals::UpdateOutcome::Updated(deal2) => {
             assert_eq!(deal2.company, "Hooli Inc");
@@ -175,11 +201,13 @@ async fn optimistic_update(db: &Db) {
 
     // The same (now-stale) token must conflict rather than silently win.
     let conflict = deals::update(db, &deal.id, deals::DealPatch::default(), &deal.updated_at)
-        .await.expect("conflict attempt");
+        .await
+        .expect("conflict attempt");
     assert_eq!(conflict, deals::UpdateOutcome::Conflict);
 
     let missing = deals::update(db, "no-such-deal", deals::DealPatch::default(), "t")
-        .await.expect("missing update");
+        .await
+        .expect("missing update");
     assert_eq!(missing, deals::UpdateOutcome::NotFound);
 }
 
@@ -189,11 +217,19 @@ async fn soft_delete_lifecycle(db: &Db) {
     // baseline instead of assuming an empty database.
     let (_, base_total) = deals::list(db, None, 1_000, 20).await.expect("baseline");
 
-    let deal = deals::insert(db, "Vandelay", "Igor", 900_000).await.expect("insert");
+    let deal = deals::insert(db, "Vandelay", "Igor", 900_000)
+        .await
+        .expect("insert");
 
-    assert_eq!(deals::soft_delete(db, &deal.id).await.expect("delete"), deals::DeleteOutcome::Deleted);
+    assert_eq!(
+        deals::soft_delete(db, &deal.id).await.expect("delete"),
+        deals::DeleteOutcome::Deleted
+    );
     // Second delete is a no-op success, not an error (spec §5).
-    assert_eq!(deals::soft_delete(db, &deal.id).await.expect("re-delete"), deals::DeleteOutcome::AlreadyDeleted);
+    assert_eq!(
+        deals::soft_delete(db, &deal.id).await.expect("re-delete"),
+        deals::DeleteOutcome::AlreadyDeleted
+    );
     assert_eq!(
         deals::soft_delete(db, "ghost-deal").await.expect("ghost"),
         deals::DeleteOutcome::NotFound
@@ -214,9 +250,12 @@ async fn soft_delete_lifecycle(db: &Db) {
 /// Stage moves persist ADVANCED/RETURNED audit rows and remember the pre-terminal stage.
 async fn stage_moves(db: &Db) {
     // Advance Lead -> Qualified.
-    let lead = deals::insert(db, "Cydyne", "Rin Okada", 4_100_000).await.expect("insert");
+    let lead = deals::insert(db, "Cydyne", "Rin Okada", 4_100_000)
+        .await
+        .expect("insert");
     let moved = deals::move_stage(db, &lead.id, Stage::Qualified, &lead.updated_at)
-        .await.expect("advance");
+        .await
+        .expect("advance");
     match moved {
         deals::UpdateOutcome::Updated(deal) => assert_eq!(deal.stage, Stage::Qualified),
         other => panic!("expected Updated, got {other:?}"),
@@ -224,23 +263,34 @@ async fn stage_moves(db: &Db) {
 
     let events = event_rows(db, &lead.id).await;
     assert_eq!(events.len(), 2);
-    let adv = events.iter().find(|e| e.event == "ADVANCED").expect("ADVANCED missing");
+    let adv = events
+        .iter()
+        .find(|e| e.event == "ADVANCED")
+        .expect("ADVANCED missing");
     assert_eq!(adv.from_stage.as_deref(), Some("Lead"));
     assert_eq!(adv.to_stage.as_deref(), Some("Qualified"));
 
     // Terminal entry remembers where we came from (spec §4 "Return" support): walk
     // Oshi Co up the flow so the remembered stage is genuinely Proposal.
-    let proposal = deals::insert(db, "Oshi Co", "Jun Ito", 1_500_000).await.expect("insert");
+    let proposal = deals::insert(db, "Oshi Co", "Jun Ito", 1_500_000)
+        .await
+        .expect("insert");
     let mut token = proposal.updated_at;
     for stage in [Stage::Qualified, Stage::Proposal] {
-        deals::move_stage(db, &proposal.id, stage, &token).await.expect("advance");
+        deals::move_stage(db, &proposal.id, stage, &token)
+            .await
+            .expect("advance");
         // Always carry the row's current token forward; same-millisecond collisions
         // are harmless here because the fetched value always matches the stored one.
-        token = deals::get(db, &proposal.id).await.expect("re-token")
-            .expect("deal vanished").updated_at;
+        token = deals::get(db, &proposal.id)
+            .await
+            .expect("re-token")
+            .expect("deal vanished")
+            .updated_at;
     }
     let won = deals::move_stage(db, &proposal.id, Stage::Won, &token)
-        .await.expect("to Won");
+        .await
+        .expect("to Won");
     match won {
         deals::UpdateOutcome::Updated(deal) => assert_eq!(deal.from_stage, Some(Stage::Proposal)),
         other => panic!("expected Updated, got {other:?}"),
@@ -249,17 +299,23 @@ async fn stage_moves(db: &Db) {
     // "Return": bounce Won back to the remembered non-terminal stage via core rules.
     let back_to = Stage::Won.exit_terminal(Some(Stage::Proposal));
     assert_eq!(back_to, Stage::Proposal);
-    let retoken = deals::get(db, &proposal.id).await.expect("re-get")
+    let retoken = deals::get(db, &proposal.id)
+        .await
+        .expect("re-get")
         .expect("deal vanished");
     let returned = deals::move_stage(db, &proposal.id, back_to, &retoken.updated_at)
-        .await.expect("return");
+        .await
+        .expect("return");
     match returned {
         deals::UpdateOutcome::Updated(deal) => assert_eq!(deal.stage, Stage::Proposal),
         other => panic!("expected Updated, got {other:?}"),
     }
 
     let events = event_rows(db, &proposal.id).await;
-    let ret = events.iter().find(|e| e.event == "RETURNED").expect("RETURNED missing");
+    let ret = events
+        .iter()
+        .find(|e| e.event == "RETURNED")
+        .expect("RETURNED missing");
     assert_eq!(ret.from_stage.as_deref(), Some("Won"));
     assert_eq!(ret.to_stage.as_deref(), Some("Proposal"));
 }
@@ -268,13 +324,21 @@ async fn stage_moves(db: &Db) {
 async fn idempotency_roundtrip(db: &Db) {
     let body = r#"{"ok":true,"dealId":"x"}"#;
 
-    match idempotency::claim(db, "key-alpha", "hash-1").await.expect("claim") {
-        idempotency::Claim::Fresh => idempotency::complete(db, "key-alpha", body).await.expect("complete"),
+    match idempotency::claim(db, "key-alpha", "hash-1")
+        .await
+        .expect("claim")
+    {
+        idempotency::Claim::Fresh => idempotency::complete(db, "key-alpha", body)
+            .await
+            .expect("complete"),
         other => panic!("expected Fresh, got {other:?}"),
     }
 
     // A retry of the same key replays the exact stored body.
-    match idempotency::claim(db, "key-alpha", "hash-1").await.expect("re-claim") {
+    match idempotency::claim(db, "key-alpha", "hash-1")
+        .await
+        .expect("re-claim")
+    {
         idempotency::Claim::Replay(b) => assert_eq!(b, body),
         other => panic!("expected Replay, got {other:?}"),
     }
@@ -290,7 +354,10 @@ async fn idempotency_roundtrip(db: &Db) {
         .execute(db.pool())
         .await
         .expect("expire hack");
-    match idempotency::claim(db, "key-alpha", "hash-2").await.expect("sweep claim") {
+    match idempotency::claim(db, "key-alpha", "hash-2")
+        .await
+        .expect("sweep claim")
+    {
         idempotency::Claim::Fresh => {}
         other => panic!("expected Fresh after sweep, got {other:?}"),
     }

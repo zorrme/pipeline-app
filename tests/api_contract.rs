@@ -10,15 +10,17 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use axum_test::TestServer;
 use http::StatusCode;
-use pipeline_api::{boot, AppState};
-use serde_json::{json, Value};
+use pipeline_api::{AppState, boot};
+use serde_json::{Value, json};
 
 /// Unique temp DB path per test (name + sequence + pid) so parallel tests never share a file.
 fn db_url_for(name: &str) -> String {
     static SEQ: AtomicU32 = AtomicU32::new(0);
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-    let path: PathBuf = std::env::temp_dir()
-        .join(format!("pipeline-api-{name}-{seq}-{}.db", std::process::id()));
+    let path: PathBuf = std::env::temp_dir().join(format!(
+        "pipeline-api-{name}-{seq}-{}.db",
+        std::process::id()
+    ));
     format!("sqlite:{}", path.display())
 }
 
@@ -75,7 +77,11 @@ async fn healthz_and_create_shape() {
     let (_state, server) = setup("health-create", None).await;
 
     // healthz must answer before anything else — it proves liveness pre-auth.
-    let health = server.get("/api/v1/healthz").await.assert_status_ok().json::<Value>();
+    let health = server
+        .get("/api/v1/healthz")
+        .await
+        .assert_status_ok()
+        .json::<Value>();
     assert_eq!(health["status"], json!("ok"));
 
     let created = new_deal(&server, "Acme Corp", "Sam Lee", 500_000).await;
@@ -83,7 +89,10 @@ async fn healthz_and_create_shape() {
     // Money crosses the wire as cents; edge naming is camelCase (§5).
     assert_eq!(created["company"], json!("Acme Corp"));
     assert_eq!(created["valueCents"], json!(500_000));
-    assert!(created.get("value_cents").is_none(), "snake_case leaked past the edge");
+    assert!(
+        created.get("value_cents").is_none(),
+        "snake_case leaked past the edge"
+    );
     assert_eq!(created["stage"], json!("Lead"));
     assert!(!created["createdAt"].as_str().unwrap().is_empty());
     assert!(!created["updatedAt"].as_str().unwrap().is_empty());
@@ -98,7 +107,8 @@ async fn healthz_and_create_shape() {
 
     // Blank company fails the same rule the DB CHECK constraint enforces (§7).
     let err = expect_error(
-        &server.post("/api/v1/deals")
+        &server
+            .post("/api/v1/deals")
             .json(&json!({ "company": "   ", "contact": "X", "valueCents": 10 }))
             .await,
         "VALIDATION_ERROR",
@@ -110,16 +120,25 @@ async fn healthz_and_create_shape() {
 
     // All field problems are reported together in one 422 (spec: details array).
     let err = expect_error(
-        &server.post("/api/v1/deals")
+        &server
+            .post("/api/v1/deals")
             .json(&json!({ "company": "", "contact": "", "valueCents": 1_000_000_000_001u64 }))
             .await,
         "VALIDATION_ERROR",
         StatusCode::UNPROCESSABLE_ENTITY,
     );
     let details = field_details(&err);
-    assert_eq!(details.len(), 3, "company + contact + valueCents should all be flagged");
+    assert_eq!(
+        details.len(),
+        3,
+        "company + contact + valueCents should all be flagged"
+    );
     let fields: Vec<&str> = details.iter().map(|(f, _)| f.as_str()).collect();
-    assert!(fields.contains(&"company") && fields.contains(&"contact") && fields.contains(&"valueCents"));
+    assert!(
+        fields.contains(&"company")
+            && fields.contains(&"contact")
+            && fields.contains(&"valueCents")
+    );
 }
 
 // ==================== List pagination + stage filter ====================
@@ -131,7 +150,11 @@ async fn pagination_and_stage_filter() {
         new_deal(&server, &format!("Co{i}"), "rep", 10_000).await;
     }
 
-    let all = server.get("/api/v1/deals").await.assert_status_ok().json::<Value>();
+    let all = server
+        .get("/api/v1/deals")
+        .await
+        .assert_status_ok()
+        .json::<Value>();
     assert_eq!(all["pagination"]["total"], json!(6));
     assert_eq!(all["data"].as_array().unwrap().len(), 6);
     let ids: Vec<String> = all["data"]
@@ -142,24 +165,53 @@ async fn pagination_and_stage_filter() {
         .collect();
 
     // Two moves give the stage filter real members to find.
-    server.post(&format!("/api/v1/deals/{}/advance", ids[0])).await.assert_status_ok();
-    server.post(&format!("/api/v1/deals/{}/advance", ids[1])).await.assert_status_ok();
+    server
+        .post(&format!("/api/v1/deals/{}/advance", ids[0]))
+        .await
+        .assert_status_ok();
+    server
+        .post(&format!("/api/v1/deals/{}/advance", ids[1]))
+        .await
+        .assert_status_ok();
 
-    let qualified = server.get("/api/v1/deals?stage=Qualified").await.assert_status_ok().json::<Value>();
+    let qualified = server
+        .get("/api/v1/deals?stage=Qualified")
+        .await
+        .assert_status_ok()
+        .json::<Value>();
     assert_eq!(qualified["pagination"]["total"], json!(2));
     let rows = qualified["data"].as_array().unwrap();
     assert_eq!(rows.len(), 2);
-    assert!(rows.iter().all(|d| d["stage"] == "Qualified"), "filter must not leak other stages");
+    assert!(
+        rows.iter().all(|d| d["stage"] == "Qualified"),
+        "filter must not leak other stages"
+    );
 
     // Page through with an explicit size: 6 deals at pageSize 2 is three full pages.
-    let p1 = server.get("/api/v1/deals?pageSize=2&page=1").await.assert_status_ok().json::<Value>();
+    let p1 = server
+        .get("/api/v1/deals?pageSize=2&page=1")
+        .await
+        .assert_status_ok()
+        .json::<Value>();
     assert_eq!(p1["pagination"]["pageCount"], json!(3));
     assert_eq!(p1["data"].as_array().unwrap().len(), 2);
-    let p3 = server.get("/api/v1/deals?pageSize=2&page=3").await.assert_status_ok().json::<Value>();
-    assert_eq!(p3["data"].as_array().unwrap().len(), 2, "6 deals at size 2 → pages are 2/2/2");
+    let p3 = server
+        .get("/api/v1/deals?pageSize=2&page=3")
+        .await
+        .assert_status_ok()
+        .json::<Value>();
+    assert_eq!(
+        p3["data"].as_array().unwrap().len(),
+        2,
+        "6 deals at size 2 → pages are 2/2/2"
+    );
 
     // Oversized pageSize clamps to PAGE_SIZE_MAX instead of failing or blowing up memory.
-    let big = server.get("/api/v1/deals?pageSize=5000").await.assert_status_ok().json::<Value>();
+    let big = server
+        .get("/api/v1/deals?pageSize=5000")
+        .await
+        .assert_status_ok()
+        .json::<Value>();
     assert_eq!(big["pagination"]["pageSize"], json!(100));
 
     // Bad input is a structured 400 — never a panic, never axum's default plain text.
@@ -174,10 +226,17 @@ async fn pagination_and_stage_filter() {
         "BAD_REQUEST",
         StatusCode::BAD_REQUEST,
     );
-    assert!(err["message"].as_str().unwrap().contains("Gold"), "400 should name the bad value");
+    assert!(
+        err["message"].as_str().unwrap().contains("Gold"),
+        "400 should name the bad value"
+    );
 
     // Filtering on a stage nobody has moved to is an empty page, not an error.
-    let empty = server.get("/api/v1/deals?stage=Won").await.assert_status_ok().json::<Value>();
+    let empty = server
+        .get("/api/v1/deals?stage=Won")
+        .await
+        .assert_status_ok()
+        .json::<Value>();
     assert_eq!(empty["data"].as_array().unwrap().len(), 0);
 }
 
@@ -193,7 +252,10 @@ async fn patch_requires_matching_version() {
 
     // If-Match is the optimistic-lock contract (§5): without it a patch is meaningless.
     let err = expect_error(
-        &server.patch(&url).json(&json!({ "company": "Beta v2" })).await,
+        &server
+            .patch(&url)
+            .json(&json!({ "company": "Beta v2" }))
+            .await,
         "BAD_REQUEST",
         StatusCode::BAD_REQUEST,
     );
@@ -208,7 +270,11 @@ async fn patch_requires_matching_version() {
         .assert_status_ok()
         .json::<Value>();
     assert_eq!(updated["company"], json!("Beta v2"));
-    assert_ne!(updated["updatedAt"].as_str(), Some(token.as_str()), "patch must bump the version");
+    assert_ne!(
+        updated["updatedAt"].as_str(),
+        Some(token.as_str()),
+        "patch must bump the version"
+    );
 
     // Wait 2 ms so the fresh `updated_at` is guaranteed different down to the millisecond
     // (the token is an RFC3339-UTC string; a same-ms collision would make this flaky).
@@ -216,7 +282,11 @@ async fn patch_requires_matching_version() {
 
     // Replaying a stale token is rejected — the client must refetch and retry (§5).
     expect_error(
-        &server.patch(&url).add_header("if-match", &token).json(&json!({ "contact": "Ana P." })).await,
+        &server
+            .patch(&url)
+            .add_header("if-match", &token)
+            .json(&json!({ "contact": "Ana P." }))
+            .await,
         "VERSION_CONFLICT",
         StatusCode::CONFLICT,
     );
@@ -224,14 +294,22 @@ async fn patch_requires_matching_version() {
     // Unknown deal with a well-formed token is 404 (soft-deleted rows are invisible too;
     // that case is covered in `delete_is_idempotent_and_hides_deals`).
     expect_error(
-        &server.patch("/api/v1/deals/ghost-9000").add_header("if-match", "whatever").json(&json!({"company":"Ghost"})).await,
+        &server
+            .patch("/api/v1/deals/ghost-9000")
+            .add_header("if-match", "whatever")
+            .json(&json!({"company":"Ghost"}))
+            .await,
         "NOT_FOUND",
         StatusCode::NOT_FOUND,
     );
 
     // An empty patch object is a bad request, not a silent no-op.
     expect_error(
-        &server.patch(&url).add_header("if-match", updated["updatedAt"].as_str().unwrap()).json(&json!({})).await,
+        &server
+            .patch(&url)
+            .add_header("if-match", updated["updatedAt"].as_str().unwrap())
+            .json(&json!({}))
+            .await,
         "BAD_REQUEST",
         StatusCode::BAD_REQUEST,
     );
@@ -246,16 +324,30 @@ async fn delete_is_idempotent_and_hides_deals() {
     let id = deal["id"].as_str().unwrap();
 
     // Delete is success-idempotent (§5): repeating it is still 204, not a 404.
-    server.delete(&format!("/api/v1/deals/{id}")).await.assert_status_no_content();
-    server.delete(&format!("/api/v1/deals/{id}")).await.assert_status_no_content();
+    server
+        .delete(&format!("/api/v1/deals/{id}"))
+        .await
+        .assert_status_no_content();
+    server
+        .delete(&format!("/api/v1/deals/{id}"))
+        .await
+        .assert_status_no_content();
 
     // Soft-deleted rows never reappear on any list surface.
-    let all = server.get("/api/v1/deals").await.assert_status_ok().json::<Value>();
+    let all = server
+        .get("/api/v1/deals")
+        .await
+        .assert_status_ok()
+        .json::<Value>();
     assert_eq!(all["pagination"]["total"], json!(0));
 
     // And they stop accepting writes: patch and advance both report NOT_FOUND.
     expect_error(
-        &server.patch(&format!("/api/v1/deals/{id}")).add_header("if-match", deal["updatedAt"].as_str().unwrap()).json(&json!({"company":"x"})).await,
+        &server
+            .patch(&format!("/api/v1/deals/{id}"))
+            .add_header("if-match", deal["updatedAt"].as_str().unwrap())
+            .json(&json!({"company":"x"}))
+            .await,
         "NOT_FOUND",
         StatusCode::NOT_FOUND,
     );
@@ -283,36 +375,74 @@ async fn stage_flow_and_pipeline_rollup() {
     let advance_url = format!("/api/v1/deals/{id}/advance");
 
     // Lead → Qualified (the response body is the first advance's output).
-    let qualified = server.post(&advance_url).await.assert_status_ok().json::<Value>();
+    let qualified = server
+        .post(&advance_url)
+        .await
+        .assert_status_ok()
+        .json::<Value>();
     assert_eq!(qualified["stage"], json!("Qualified"));
-    let proposal = server.post(&advance_url).await.assert_status_ok().json::<Value>();
+    let proposal = server
+        .post(&advance_url)
+        .await
+        .assert_status_ok()
+        .json::<Value>();
     assert_eq!(proposal["stage"], json!("Proposal"));
 
     // Terminal entry remembers the origin so Return can bounce back (§4).
-    let won = server.post(&advance_url).await.assert_status_ok().json::<Value>();
+    let won = server
+        .post(&advance_url)
+        .await
+        .assert_status_ok()
+        .json::<Value>();
     assert_eq!(won["stage"], json!("Won"));
     assert_eq!(won["fromStage"], json!("Proposal"));
 
     // Board rollup: all five stages present, zero-filled in ALL order (§5 summary).
-    let board = server.get("/api/v1/pipeline").await.assert_status_ok().json::<Value>();
+    let board = server
+        .get("/api/v1/pipeline")
+        .await
+        .assert_status_ok()
+        .json::<Value>();
     let summary = board["summary"].as_array().unwrap();
     assert_eq!(summary.len(), 5);
-    let stages: Vec<&str> = summary.iter().map(|s| s["stage"].as_str().unwrap()).collect();
+    let stages: Vec<&str> = summary
+        .iter()
+        .map(|s| s["stage"].as_str().unwrap())
+        .collect();
     assert_eq!(stages, vec!["Lead", "Qualified", "Proposal", "Won", "Lost"]);
     let won_row = summary.iter().find(|s| s["stage"] == "Won").unwrap();
     assert_eq!(won_row["count"], json!(1));
-    assert_eq!(won_row["totalCents"], json!(123_400), "rollup must sum cents, not display dollars");
+    assert_eq!(
+        won_row["totalCents"],
+        json!(123_400),
+        "rollup must sum cents, not display dollars"
+    );
     assert_eq!(board["data"].as_array().unwrap().len(), 1);
 
     // Terminal stages have no forward path (§5 state machine).
-    expect_error(&server.post(&advance_url).await, "NOT_ADVANCEABLE", StatusCode::UNPROCESSABLE_ENTITY);
+    expect_error(
+        &server.post(&advance_url).await,
+        "NOT_ADVANCEABLE",
+        StatusCode::UNPROCESSABLE_ENTITY,
+    );
 
     // Return exits a terminal stage to the remembered origin.
-    let back = server.post(&format!("/api/v1/deals/{id}/return")).await.assert_status_ok().json::<Value>();
+    let back = server
+        .post(&format!("/api/v1/deals/{id}/return"))
+        .await
+        .assert_status_ok()
+        .json::<Value>();
     assert_eq!(back["stage"], json!("Proposal"));
-    let board2 = server.get("/api/v1/pipeline").await.assert_status_ok().json::<Value>();
+    let board2 = server
+        .get("/api/v1/pipeline")
+        .await
+        .assert_status_ok()
+        .json::<Value>();
     let summary2 = board2["summary"].as_array().unwrap();
-    assert_eq!(summary2.iter().find(|s| s["stage"] == "Won").unwrap()["count"], json!(0));
+    assert_eq!(
+        summary2.iter().find(|s| s["stage"] == "Won").unwrap()["count"],
+        json!(0)
+    );
     let proposal_row = summary2.iter().find(|s| s["stage"] == "Proposal").unwrap();
     assert_eq!(proposal_row["count"], json!(1));
     assert_eq!(proposal_row["totalCents"], json!(123_400));
@@ -321,7 +451,9 @@ async fn stage_flow_and_pipeline_rollup() {
     let fresh = new_deal(&server, "Echo Ltd", "Mo Ruiz", 7).await;
     let fresh_id = fresh["id"].as_str().unwrap();
     expect_error(
-        &server.post(&format!("/api/v1/deals/{fresh_id}/return")).await,
+        &server
+            .post(&format!("/api/v1/deals/{fresh_id}/return"))
+            .await,
         "NO_RETURN_PATH",
         StatusCode::UNPROCESSABLE_ENTITY,
     );
@@ -335,7 +467,8 @@ async fn idempotent_create_replays_verbatim() {
     let body = json!({ "company": "Foxtrot GmbH", "contact": "Kai Brandt", "valueCents": 9_900 });
 
     // `into_bytes` consumes the response, so each capture binds it first.
-    let res = server.post("/api/v1/deals")
+    let res = server
+        .post("/api/v1/deals")
         .add_header("idempotency-key", "key-alpha-1")
         .json(&body)
         .await;
@@ -343,7 +476,8 @@ async fn idempotent_create_replays_verbatim() {
     let first = res.into_bytes();
 
     // A retry with the same key and body replays the stored response verbatim.
-    let res = server.post("/api/v1/deals")
+    let res = server
+        .post("/api/v1/deals")
         .add_header("idempotency-key", "key-alpha-1")
         .json(&body)
         .await;
@@ -351,14 +485,22 @@ async fn idempotent_create_replays_verbatim() {
     let second = res.into_bytes();
 
     // A retry must replay the original response byte-for-byte (same id, same timestamps).
-    assert_eq!(first, second, "replay response must be identical to the original");
+    assert_eq!(
+        first, second,
+        "replay response must be identical to the original"
+    );
 
     // The retried call didn't create a second deal.
-    let all = server.get("/api/v1/deals").await.assert_status_ok().json::<Value>();
+    let all = server
+        .get("/api/v1/deals")
+        .await
+        .assert_status_ok()
+        .json::<Value>();
     assert_eq!(all["pagination"]["total"], json!(1));
 
     // Same key + different payload still replays the original (§5): the key is the unit.
-    let res = server.post("/api/v1/deals")
+    let res = server
+        .post("/api/v1/deals")
         .add_header("idempotency-key", "key-alpha-1")
         .json(&json!({ "company": "Other Co", "contact": "X", "valueCents": 1 }))
         .await;
@@ -367,12 +509,17 @@ async fn idempotent_create_replays_verbatim() {
     assert_eq!(first, third);
 
     // Keys are independent: a fresh key creates normally.
-    server.post("/api/v1/deals")
+    server
+        .post("/api/v1/deals")
         .add_header("idempotency-key", "key-beta-2")
         .json(&body)
         .await
         .assert_status(StatusCode::CREATED);
-    let all = server.get("/api/v1/deals").await.assert_status_ok().json::<Value>();
+    let all = server
+        .get("/api/v1/deals")
+        .await
+        .assert_status_ok()
+        .json::<Value>();
     assert_eq!(all["pagination"]["total"], json!(2));
 }
 
@@ -384,25 +531,41 @@ async fn locked_mode_gates_writes_only() {
     let body = json!({ "company": "Golf SA", "contact": "Omar V.", "valueCents": 42_000 });
 
     // Writes are gated (§7): missing key and wrong key both get a structured 401.
-    expect_error(&server.post("/api/v1/deals").json(&body).await, "UNAUTHORIZED", StatusCode::UNAUTHORIZED);
     expect_error(
-        &server.post("/api/v1/deals").add_header("x-pipeline-key", "wrong-key").json(&body).await,
+        &server.post("/api/v1/deals").json(&body).await,
+        "UNAUTHORIZED",
+        StatusCode::UNAUTHORIZED,
+    );
+    expect_error(
+        &server
+            .post("/api/v1/deals")
+            .add_header("x-pipeline-key", "wrong-key")
+            .json(&body)
+            .await,
         "UNAUTHORIZED",
         StatusCode::UNAUTHORIZED,
     );
 
     // The right key works — and reads stay open regardless (§7: reads are never gated).
-    server.post("/api/v1/deals")
+    server
+        .post("/api/v1/deals")
         .add_header("x-pipeline-key", "s3cr3t-key")
         .json(&body)
         .await
         .assert_status(StatusCode::CREATED);
     server.get("/api/v1/healthz").await.assert_status_ok();
-    server.get("/api/v1/deals?pageSize=2").await.assert_status_ok();
+    server
+        .get("/api/v1/deals?pageSize=2")
+        .await
+        .assert_status_ok();
     server.get("/api/v1/pipeline").await.assert_status_ok();
 
     // Deletes are writes too.
-    let all = server.get("/api/v1/deals?stage=Lead").await.assert_status_ok().json::<Value>();
+    let all = server
+        .get("/api/v1/deals?stage=Lead")
+        .await
+        .assert_status_ok()
+        .json::<Value>();
     let id = all["data"][0]["id"].as_str().unwrap();
     expect_error(
         &server.delete(&format!("/api/v1/deals/{id}")).await,
@@ -438,7 +601,11 @@ async fn writes_are_rate_limited_reads_are_not() {
 
         if let Some(res) = limited {
             let err = res.json::<Value>();
-            assert_eq!(err["error"]["code"], json!("RATE_LIMITED"), "429 must carry the documented code");
+            assert_eq!(
+                err["error"]["code"],
+                json!("RATE_LIMITED"),
+                "429 must carry the documented code"
+            );
             return;
         }
     }
