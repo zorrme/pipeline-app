@@ -5,15 +5,15 @@ edition = "2024"
 description = "sqlx persistence layer: migrations, repositories, deal_events writer"
 
 [dependencies]
-# One crate links BOTH drivers: DATABASE_URL picks the engine at runtime (dev sqlite,
-# prod Neon/Postgres), so a single repository + migration set serves both — spec §5.
-sqlx = {
-    version = "0.8",
-    default-features = false,
-    features = ["runtime-tokio", "tls-native-tls", "any", "sqlite", "postgres", "migrate", "macros"],
-}
 pipeline-core = { path = "../core" }
 getrandom = "0.2" # ULID entropy
+
+# One crate links BOTH drivers: DATABASE_URL picks the engine at runtime (dev sqlite,
+# prod Neon/Postgres), so a single repository + migration set serves both — spec §5.
+[dependencies.sqlx]
+version = "0.8"
+default-features = false
+features = ["runtime-tokio", "tls-native-tls", "any", "sqlite", "postgres", "migrate", "macros"]
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "time"] }
