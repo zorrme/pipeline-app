@@ -161,7 +161,7 @@ pub fn to_display(cents: Cents) -> String {
     for i in 0..len {
         // Separator goes between digits when the right-edge distance is a multiple of 3
         // and we're not already at the last digit.
-        if i > 0 && (len - i) % 3 == 0 {
+        if i > 0 && (len - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(digits.as_bytes()[i] as char);

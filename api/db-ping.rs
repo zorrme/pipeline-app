@@ -19,12 +19,8 @@ async fn handler(_req: Request) -> Result<Value, Error> {
         return Ok(json!({ "ok": false, "error": "DATABASE_URL not set" }));
     };
 
-    if url.starts_with("sqlite:") {
-        // SQLite probes land in Phase 3 (see crates/db features).
-        return Ok(json!({ "ok": false, "error": "sqlite probe not implemented yet" }));
-    }
-
-    match pipeline_db::ping_postgres(&url).await {
+    // Engine-agnostic since Phase 3: the URL prefix picks SQLite or Postgres.
+    match pipeline_db::ping(&url).await {
         Ok(probe) => Ok(json!({
             "ok": true,
             "backend": probe.backend,

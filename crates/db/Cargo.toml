@@ -4,16 +4,16 @@ version = "0.1.0"
 edition = "2024"
 description = "sqlx persistence layer: migrations, repositories, deal_events writer"
 
-[features]
-# Both engines compile locally so dev (sqlite) and prod-postgres probes share code.
-# Phase 3 narrows this to per-environment selection once repositories land.
-default = ["postgres", "sqlite"]
-postgres = ["sqlx/postgres"]
-sqlite = []
-
 [dependencies]
-sqlx = { version = "0.8", default-features = false, features = [
-    "runtime-tokio",
-    "tls-native-tls",
-    "postgres"
-] }
+# One crate links BOTH drivers: DATABASE_URL picks the engine at runtime (dev sqlite,
+# prod Neon/Postgres), so a single repository + migration set serves both — spec §5.
+sqlx = {
+    version = "0.8",
+    default-features = false,
+    features = ["runtime-tokio", "tls-native-tls", "any", "sqlite", "postgres", "migrate", "macros"],
+}
+pipeline-core = { path = "../core" }
+getrandom = "0.2" # ULID entropy
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "time"] }
