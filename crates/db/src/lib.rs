@@ -57,6 +57,9 @@ pub type AnyPool = sqlx::pool::Pool<sqlx::any::Any>;
 pub struct Db {
     pool: AnyPool,
     dialect: Dialect,
+    /// SHA-256 hex of `PIPELINE_API_KEY` (locked mode), else `None`. See
+    /// [`Db::set_api_key_hash`]; bound into every audit row by `events::record`.
+    api_key_hash: Option<String>,
 }
 
 impl Db {
@@ -76,12 +79,27 @@ impl Db {
         };
         let pool = sqlx::any::AnyPoolOptions::new().max_connections(4).connect(&url).await?;
 
-        Ok(Self { pool, dialect })
+        Ok(Self { pool, dialect, api_key_hash: None })
     }
 
     #[must_use]
     pub fn pool(&self) -> &AnyPool {
         &self.pool
+    }
+
+    /// Process-wide audit context for locked mode (spec §7): SHA-256 hex of
+    /// `PIPELINE_API_KEY` when writes are gated, `None` in open dev mode.
+    ///
+    /// Set once at startup by the API layer via [`Db::set_api_key_hash`] — there is only
+    /// one key per process, so this is deliberately global rather than per-request.
+    pub fn set_api_key_hash(&mut self, hash: Option<String>) {
+        self.api_key_hash = hash;
+    }
+
+    /// Current audit actor hash, if the process runs in locked mode.
+    #[must_use]
+    pub fn api_key_hash(&self) -> Option<&str> {
+        self.api_key_hash.as_deref()
     }
 
     #[must_use]

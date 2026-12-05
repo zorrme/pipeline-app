@@ -334,6 +334,14 @@ pub async fn soft_delete(db: &Db, id: &str) -> Result<DeleteOutcome, sqlx::Error
     Ok(DeleteOutcome::Deleted)
 }
 
+/// Every live deal in stable order (created_at), no pagination — used by the
+/// unpaginated `/api/v1/pipeline` board payload (spec §5).
+pub async fn list_all(db: &Db) -> Result<Vec<Deal>, sqlx::Error> {
+    // Engine-neutral: no placeholders, identical column order as SELECT_DEAL.
+    const SQL: &str = "SELECT id, company, contact, value_cents, stage, from_stage, created_at, updated_at FROM deals WHERE deleted_at IS NULL ORDER BY created_at ASC, id ASC";
+    sqlx::query_as::<_, Deal>(SQL).fetch_all(db.pool()).await
+}
+
 /// Per-stage count + total for the board header (spec §4/§5). Zero-fills every stage in
 /// [`pipeline_core::ALL`] order so all five columns render even when empty.
 pub async fn pipeline_summary(db: &Db) -> Result<Vec<StageSummary>, sqlx::Error> {

@@ -52,14 +52,17 @@ where
     // connection, which *is* an executor for the `any` pool.
 
     sqlx::query(&format!(
-        "INSERT INTO deal_events (id, deal_id, event, from_stage, to_stage, api_key_hash, at) VALUES ({},{},{},{},{},NULL,{})",
-        p(1), p(2), p(3), p(4), p(5), p(6)
+        "INSERT INTO deal_events (id, deal_id, event, from_stage, to_stage, api_key_hash, at) VALUES ({},{},{},{},{},{},{})",
+        p(1), p(2), p(3), p(4), p(5), p(6), p(7)
     ))
     .bind(new_id())
     .bind(deal_id)
     .bind(kind.as_str())
     .bind(from_stage)
     .bind(to_stage)
+    // NULL while writes are ungated; SHA-256 of PIPELINE_API_KEY in locked mode
+    // (spec §7 — set once at startup via `Db::set_api_key_hash`).
+    .bind(db.api_key_hash())
     .bind(now_rfc3339())
     .execute(conn)
     .await?;

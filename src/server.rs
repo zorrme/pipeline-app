@@ -1,21 +1,15 @@
 //! `src/server.rs` — local development server (bin: `dev-server`).
 //!
-//! Mirrors the shape of the future API handlers so `cargo run --bin dev-server`
-//! gives a stable `/api/v1/*` surface for Vite's proxy and manual curl checks
-//! before the Vercel functions are wired up.
+//! Mounts the *same* router and boot path the Vercel functions use ([`pipeline_api::app`
+//! / [`pipeline_api::init_state`] via lib), so there is no dev/prod drift: what curl
+//! sees on :3000 is exactly what the contract tests pin and what production ships.
+//!
+//! Run with `cargo run --bin dev-server`; `$PORT` overrides the default 3000 (the Vite
+//! proxy targets it — §9 Phase 4). `$DATABASE_URL` and `$PIPELINE_API_KEY` are read by
+//! [`pipeline_api::init_state`] exactly as in deployment.
 
-use axum::{routing::get, Json, Router};
-use serde_json::{json, Value};
 use std::net::SocketAddr;
 use tokio::net::TcpListener;
-
-async fn healthz() -> Json<Value> {
-    Json(json!({
-        "status": "ok",
-        "service": "pipeline-api-dev-server",
-        "version": env!("CARGO_PKG_VERSION")
-    }))
-}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -24,10 +18,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|p| p.parse().ok())
         .unwrap_or(3000);
 
-    let app = Router::new().route("/api/v1/healthz", get(healthz));
-    let addr: SocketAddr = format!("0.0.0.0:{port}").parse()?;
+    // Migrations + optional API-key gate happen once, at boot — same as every function.
+    let state = pipeline_api::init_state().await;
+    let app = pipeline_api::app(state);
 
+    let addr: SocketAddr = format!("0.0.0.0:{port}").parse()?;
     println!("dev-server listening on http://localhost:{port}/api/v1/healthz");
+
+    // axum::serve handles graceful Ctrl-C shutdown itself; no extra signal wiring needed.
     axum::serve(TcpListener::bind(addr).await?, app).await?;
     Ok(())
 }
