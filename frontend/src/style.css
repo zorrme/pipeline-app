@@ -49,6 +49,13 @@ body {
 .header-row { display: flex; align-items: flex-start; gap: 8px; }
 .app-header h1 { font-size: 20px; letter-spacing: .2px; }
 .hint { color: var(--muted); font-size: 13px; margin-top: 3px; }
+
+/* Pointer-aware hint copy: touch wording by default, mouse wording on fine pointers */
+.click-hint { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .tap-hint { display: none; }
+  .click-hint { display: block; }
+}
 .header-actions { margin-left: auto; flex: none; }
 
 #board {
@@ -311,15 +318,17 @@ body {
 }
 .notice-dismiss:hover { color: var(--ink); }
 
-/* ---------- Tablet / desktop: 5-column Kanban (v1) ---------- */
+/* ---------- Tablet (768–1099px): 2-column Kanban, roomy cards ---------- */
 @media (min-width: 768px) {
+  .app-header { padding-top: calc(18px + env(safe-area-inset-top)); }
   #board {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 12px;
-    max-width: 1080px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    max-width: min(980px, calc(100% - 32px));
     margin-inline: auto;
   }
+  .lock-bar { max-width: min(980px, calc(100% - 32px)); }
   .stage {
     margin-bottom: 0;
     background: var(--panel);
@@ -338,6 +347,27 @@ body {
     padding: 2px 4px 10px;
   }
   .stage-list { padding-top: 8px; flex: 1; overflow-y: auto; }
-  .card { margin-bottom: 8px; }
+
+  /* Kanban mode from here up: details on top, actions as a wrapping control row below —
+     no more truncating company names against the fixed action strip. */
+  .card {
+    margin-bottom: 8px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .card-actions { flex-wrap: wrap; justify-content: flex-end; row-gap: 6px; }
+
   .load-more { grid-column: 1 / -1; }
+}
+
+/* ---------- Desktop (≥1100px): true 5-column Kanban ---------- */
+@media (min-width: 1100px) {
+  #board {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 14px;
+    max-width: min(1360px, calc(100% - 32px));
+  }
+  .lock-bar { max-width: min(1360px, calc(100% - 32px)); }
+
 }

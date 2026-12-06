@@ -69,7 +69,8 @@ function AppShell() {
         <div className="header-row">
           <div>
             <h1>Sales Pipeline</h1>
-            <p className="hint">Tap → to advance a deal · ← to undo</p>
+            <p className="hint tap-hint">Tap → to advance a deal · ← to undo</p>
+            <p className="hint click-hint">Use → to advance a deal · ← to undo</p>
           </div>
           <div className="header-actions">
             <button type="button" className="pill ghost-pill" onClick={() => openCreate()}>
