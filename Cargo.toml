@@ -23,12 +23,22 @@ path = "api/db-ping.rs"
 name = "dev-server"
 path = "src/server.rs"
 
+# Dev tool, not a function: no `vercel.json` rewrite points at it, so production never
+# ships it. Run `cargo run --bin seed-db -- --dry-run` to preview demo data.
+[[bin]]
+name = "seed-db"
+path = "tools/seed-db.rs"
+
 [workspace]
 members = ["crates/core", "crates/db"]
 
 [dependencies]
 pipeline-core = { path = "crates/core" }
 pipeline-db = { path = "crates/db" }
+
+# Directly reachable only from `tools/seed-db.rs` (its raw COUNT(*) guard query). Features
+# mirror crates/db so Cargo unifies them; adding this costs nothing at deploy time.
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "any"] }
 axum = "0.8"
 http = "1"
 serde = { version = "1", features = ["derive"] }
